@@ -1,0 +1,18 @@
+[package]
+name = "cosmic-applet-gesture-spacer"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+cosmic-launch = { workspace = true, features = ["systemd", "tokio"] }
+cctk.workspace = true
+cosmic-protocols.workspace = true
+futures.workspace = true
+image = { version = "0.25.9", default-features = false }
+libcosmic = { workspace = true, features = ["desktop"] }
+memmap2 = "0.9.10"
+rustix.workspace = true
+tokio.workspace = true
+tracing.workspace = true
