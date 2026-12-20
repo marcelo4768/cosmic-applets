@@ -59,6 +59,7 @@ use cosmic::{
 use cosmic_app_list_config::{APP_ID, AppListConfig};
 use cosmic_launch::gpu;
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1::State;
+use cosmic::iced::mouse::ScrollDelta;
 use rustc_hash::FxHashMap;
 use std::{
     borrow::Cow,
@@ -66,6 +67,7 @@ use std::{
     rc::Rc,
     str::FromStr,
     sync::{Arc, OnceLock},
+    time::{Duration, Instant},
 };
 use url::Url;
 
@@ -294,6 +296,7 @@ impl DockItem {
             .selected(is_focused)
             .class(app_list_icon_style(is_focused));
 
+        let item_id = *id;
         let icon_button: Element<_> = if interaction_enabled {
             mouse_area(
                 icon_button
@@ -311,6 +314,7 @@ impl DockItem {
             )
             .on_right_release(Message::Popup(*id, window_id))
             .on_middle_release(Message::Exec(Arc::clone(desktop_info), None, None))
+            .on_scroll(move |delta| Message::AppIconScroll(item_id, delta))
             .into()
         } else {
             icon_button.into()
@@ -380,6 +384,7 @@ pub struct CosmicAppList {
     locales: Arc<[String]>,
     overflow_favorites_popup: Option<window::Id>,
     overflow_active_popup: Option<window::Id>,
+    last_swipe_at: Option<Instant>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -390,6 +395,7 @@ pub enum PopupType {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    AppIconScroll(u32, ScrollDelta),
     Wayland(Box<WaylandUpdate>),
     PinApp(u32),
     UnpinApp(u32),
@@ -852,6 +858,59 @@ impl cosmic::Application for CosmicAppList {
 
     fn update(&mut self, message: Self::Message) -> app::Task<Self::Message> {
         match message {
+            Message::AppIconScroll(id, delta) => {
+                let y = match delta {
+                    ScrollDelta::Lines { y, .. } => y * 20.0,
+                    ScrollDelta::Pixels { y, .. } => y,
+                };
+
+                // Ignorar micro-movimientos del trackpad
+                if y.abs() < 12.0 {
+                    return Task::none();
+                }
+
+                // Evitar múltiples disparos en un mismo gesto (350 ms)
+                let now = Instant::now();
+                if let Some(last) = self.last_swipe_at
+                    && now.duration_since(last) < Duration::from_millis(350)
+                {
+                    return Task::none();
+                }
+
+                let handles: Vec<ExtForeignToplevelHandleV1> = self
+                    .active_list
+                    .iter()
+                    .chain(self.pinned_list.iter())
+                    .find(|item| item.id == id)
+                    .map(|item| {
+                        item.toplevels
+                            .iter()
+                            .filter(|(info, _)| self.is_on_current_monitor_and_workspace(info))
+                            .map(|(info, _)| info.foreign_toplevel.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                if handles.is_empty() {
+                    return Task::none();
+                }
+
+                self.last_swipe_at = Some(now);
+
+                // Con Natural Scrolling en Magic Trackpad:
+                // y < 0.0 -> Swipe Down (minimizar)
+                // y > 0.0 -> Swipe Up (restaurar/activar)
+                if let Some(tx) = self.wayland_sender.as_ref() {
+                    for handle in handles {
+                        let req = if y < 0.0 {
+                            ToplevelRequest::Minimize(handle)
+                        } else {
+                            ToplevelRequest::Activate(handle)
+                        };
+                        let _ = tx.send(WaylandRequest::Toplevel(req));
+                    }
+                }
+            }
             Message::Popup(id, parent_window_id) => {
                 if let Some(Popup {
                     parent,
