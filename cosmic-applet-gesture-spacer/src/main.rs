@@ -38,6 +38,7 @@ enum GestureMode {
 #[derive(Debug, Clone)]
 enum Message {
     ToggleMode,
+    ResetScrollAccum,
     Scrolled(ScrollDelta),
     Wayland(WaylandUpdate),
 }
@@ -50,6 +51,7 @@ struct GestureSpacer {
     active_workspaces: Vec<ExtWorkspaceHandleV1>,
     outputs: HashMap<WlOutput, OutputInfo>,
     last_gesture_at: Option<Instant>,
+    volume_scroll_accum: f32,
 }
 
 impl GestureSpacer {
@@ -99,6 +101,7 @@ impl cosmic::Application for GestureSpacer {
                 active_workspaces: Vec::new(),
                 outputs: HashMap::new(),
                 last_gesture_at: None,
+                volume_scroll_accum: 0.0,
             },
             Task::none(),
         )
@@ -115,6 +118,10 @@ impl cosmic::Application for GestureSpacer {
                     GestureMode::MinimizeAll => GestureMode::Volume,
                     GestureMode::Volume => GestureMode::MinimizeAll,
                 };
+                self.volume_scroll_accum = 0.0;
+            }
+            Message::ResetScrollAccum => {
+                self.volume_scroll_accum = 0.0;
             }
             Message::Scrolled(delta) => {
                 let y = match delta {
@@ -122,25 +129,21 @@ impl cosmic::Application for GestureSpacer {
                     ScrollDelta::Pixels { y, .. } => y,
                 };
 
-                if y.abs() < 12.0 {
-                    return Task::none();
-                }
-
-                let now = Instant::now();
-                let cooldown = match self.mode {
-                    GestureMode::MinimizeAll => Duration::from_millis(400),
-                    GestureMode::Volume => Duration::from_millis(80),
-                };
-
-                if let Some(last) = self.last_gesture_at
-                    && now.duration_since(last) < cooldown
-                {
-                    return Task::none();
-                }
-                self.last_gesture_at = Some(now);
-
                 match self.mode {
                     GestureMode::MinimizeAll => {
+                        if y.abs() < 12.0 {
+                            return Task::none();
+                        }
+
+                        let now = Instant::now();
+                        let cooldown = Duration::from_millis(400);
+                        if let Some(last) = self.last_gesture_at
+                            && now.duration_since(last) < cooldown
+                        {
+                            return Task::none();
+                        }
+                        self.last_gesture_at = Some(now);
+
                         if let Some(tx) = self.wayland_sender.as_ref() {
                             for (handle, info) in &self.toplevels {
                                 if self.is_visible_here(info) {
@@ -155,10 +158,31 @@ impl cosmic::Application for GestureSpacer {
                         }
                     }
                     GestureMode::Volume => {
-                        let arg = if y > 0.0 { "5%+" } else { "5%-" };
-                        let _ = Command::new("wpctl")
-                            .args(["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", arg])
-                            .spawn();
+                        self.volume_scroll_accum += y;
+                        while self.volume_scroll_accum >= 10.0 {
+                            let _ = Command::new("wpctl")
+                                .args([
+                                    "set-volume",
+                                    "-l",
+                                    "1.0",
+                                    "@DEFAULT_AUDIO_SINK@",
+                                    "2%+",
+                                ])
+                                .spawn();
+                            self.volume_scroll_accum -= 10.0;
+                        }
+                        while self.volume_scroll_accum <= -10.0 {
+                            let _ = Command::new("wpctl")
+                                .args([
+                                    "set-volume",
+                                    "-l",
+                                    "1.0",
+                                    "@DEFAULT_AUDIO_SINK@",
+                                    "2%-",
+                                ])
+                                .spawn();
+                            self.volume_scroll_accum += 10.0;
+                        }
                     }
                 }
             }
@@ -232,7 +256,8 @@ impl cosmic::Application for GestureSpacer {
 
         let area = mouse_area(content)
             .on_press(Message::ToggleMode)
-            .on_scroll(Message::Scrolled);
+            .on_scroll(Message::Scrolled)
+            .on_exit(Message::ResetScrollAccum);
 
         self.core.applet.autosize_window(area).into()
     }
