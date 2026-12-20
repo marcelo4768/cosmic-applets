@@ -195,7 +195,7 @@ impl cosmic::Application for GestureSpacer {
         let indicator = icon::from_name(icon_name).size(14).symbolic(true);
 
         let content = container(row![indicator].align_y(Alignment::Center))
-            .width(Length::Fixed(220.0))
+            .width(Length::Fixed((520.0 - (self.toplevels.len() as f32 * 36.0)).clamp(120.0, 480.0)))
             .height(Length::Fixed(f32::from(self.core.applet.suggested_size(true).1)))
             .align_x(Alignment::Center)
             .align_y(Alignment::Center);
