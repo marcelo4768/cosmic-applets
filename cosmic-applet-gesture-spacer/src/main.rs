@@ -199,11 +199,10 @@ impl cosmic::Application for GestureSpacer {
             .height(Length::Fixed(f32::from(self.core.applet.suggested_size(true).1)))
             .align_x(Alignment::Center)
             .align_y(Alignment::Center)
-            .style(|theme: &cosmic::Theme| {
-                let cosmic = theme.cosmic();
+            .style(|_theme: &cosmic::Theme| {
                 cosmic::iced::widget::container::Style {
                     border: cosmic::iced::Border {
-                        color: cosmic.accent_color().into(),
+                        color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.25),
                         width: 1.0,
                         radius: 8.0.into(),
                     },
