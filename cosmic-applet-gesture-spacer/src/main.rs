@@ -195,10 +195,21 @@ impl cosmic::Application for GestureSpacer {
         let indicator = icon::from_name(icon_name).size(14).symbolic(true);
 
         let content = container(row![indicator].align_y(Alignment::Center))
-            .width(Length::Fixed((680.0 - (self.toplevels.len() as f32 * 36.0)).clamp(140.0, 620.0)))
+            .width(Length::Fixed(280.0))
             .height(Length::Fixed(f32::from(self.core.applet.suggested_size(true).1)))
             .align_x(Alignment::Center)
-            .align_y(Alignment::Center);
+            .align_y(Alignment::Center)
+            .style(|theme: &cosmic::Theme| {
+                let cosmic = theme.cosmic();
+                cosmic::iced::widget::container::Style {
+                    border: cosmic::iced::Border {
+                        color: cosmic.accent_color().into(),
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..Default::default()
+                }
+            });
 
         let area = mouse_area(content)
             .on_press(Message::ToggleMode)
