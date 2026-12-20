@@ -53,20 +53,23 @@ struct GestureSpacer {
 }
 
 impl GestureSpacer {
-    pub const APP_ID: &str = "com.custom.CosmicAppletGestureSpacer";
-
     fn is_visible_here(&self, info: &ToplevelInfo) -> bool {
         let on_active_ws = self.active_workspaces.is_empty()
             || info
                 .workspace
                 .iter()
                 .any(|ws| self.active_workspaces.contains(ws));
-        let on_output = info.output.iter().any(|out| {
-            self.outputs
-                .get(out)
-                .and_then(|o| o.name.as_ref())
-                .is_some_and(|name| name == &self.core.applet.output_name)
-        });
+        let name = &self.core.applet.output_name;
+        let on_output = if !name.is_empty() {
+            info.output.iter().any(|out| {
+                self.outputs
+                    .get(out)
+                    .and_then(|o| o.name.as_ref())
+                    .is_some_and(|n| n == name)
+            })
+        } else {
+            true
+        };
         on_active_ws && on_output
     }
 }
@@ -76,7 +79,7 @@ impl cosmic::Application for GestureSpacer {
     type Flags = ();
     type Message = Message;
 
-    const APP_ID: &str = Self::APP_ID;
+    const APP_ID: &str = "com.custom.CosmicAppletGestureSpacer";
 
     fn core(&self) -> &cosmic::app::Core {
         &self.core
@@ -186,7 +189,7 @@ impl cosmic::Application for GestureSpacer {
         Task::none()
     }
 
-    fn view(&self) -> Element<Self::Message> {
+    fn view(&self) -> Element<'_, Self::Message> {
         let icon_name = match self.mode {
             GestureMode::MinimizeAll => "window-minimize-symbolic",
             GestureMode::Volume => "audio-volume-high-symbolic",
@@ -194,9 +197,20 @@ impl cosmic::Application for GestureSpacer {
 
         let indicator = icon::from_name(icon_name).size(14).symbolic(true);
 
-        let content = container(row![indicator].align_y(Alignment::Center))
+        let panel_h = self
+            .core
+            .applet
+            .suggested_bounds
+            .as_ref()
+            .map(|b| b.height)
+            .filter(|&h| h > 24.0)
+            .unwrap_or_else(|| f32::from(self.core.applet.suggested_size(false).1).max(36.0));
+
+        let box_h = (panel_h - 8.0).max(20.0);
+
+        let inner_box = container(row![indicator].align_y(Alignment::Center))
             .width(Length::Fixed(280.0))
-            .height(Length::Fixed(f32::from(self.core.applet.suggested_size(true).1)))
+            .height(Length::Fixed(box_h))
             .align_x(Alignment::Center)
             .align_y(Alignment::Center)
             .style(|_theme: &cosmic::Theme| {
@@ -209,6 +223,12 @@ impl cosmic::Application for GestureSpacer {
                     ..Default::default()
                 }
             });
+
+        let content = container(inner_box)
+            .width(Length::Fixed(280.0))
+            .height(Length::Fixed(panel_h))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center);
 
         let area = mouse_area(content)
             .on_press(Message::ToggleMode)
