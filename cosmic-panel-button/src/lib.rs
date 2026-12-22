@@ -9,7 +9,8 @@ use cosmic::{
         Size,
         cosmic_panel_config::{PanelAnchor, PanelSize},
     },
-    iced, surface,
+    iced::{self, mouse::ScrollDelta, widget::mouse_area},
+    surface,
     widget::icon,
 };
 use cosmic_config::{Config, CosmicConfigEntry};
@@ -17,22 +18,43 @@ use std::{env, fs, process::Command};
 
 mod config;
 
+const APP_LIBRARY_ID: &str = "com.system76.CosmicAppLibrary";
+const APP_LIBRARY_BIN: &str = "cosmic-app-library";
+const SCROLL_THRESHOLD: f32 = 10.0;
+
 #[derive(Debug, Clone, Default)]
 struct Desktop {
+    id: String,
     name: String,
     icon: Option<icon::Handle>,
     exec: String,
+}
+
+impl Desktop {
+    fn is_app_library(&self) -> bool {
+        self.id == APP_LIBRARY_ID || self.exec.split_whitespace().next() == Some(APP_LIBRARY_BIN)
+    }
+}
+
+fn spawn_in_background(program: &str, args: &[&str]) {
+    if let Ok(mut child) = Command::new(program).args(args).spawn() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
 }
 
 struct Button {
     core: cosmic::app::Core,
     desktop: Desktop,
     config: IndividualConfig,
+    scroll_accum: f32,
 }
 
 #[derive(Debug, Clone)]
 enum Msg {
     Press,
+    Scroll(ScrollDelta),
     ConfigUpdated(CosmicPanelButtonConfig),
     Surface(surface::Action<Msg>),
 }
@@ -57,6 +79,7 @@ impl cosmic::Application for Button {
                 core,
                 desktop,
                 config,
+                scroll_accum: 0.0,
             },
             Task::none(),
         )
@@ -85,6 +108,25 @@ impl cosmic::Application for Button {
                     std::thread::spawn(move || {
                         let _ = child.wait();
                     });
+                }
+            }
+            Msg::Scroll(delta) => {
+                if !self.desktop.is_app_library() {
+                    return Task::none();
+                }
+
+                let y = match delta {
+                    ScrollDelta::Lines { y, .. } => y * 20.0,
+                    ScrollDelta::Pixels { y, .. } => y,
+                };
+                self.scroll_accum += y;
+
+                if self.scroll_accum > SCROLL_THRESHOLD {
+                    self.scroll_accum = 0.0;
+                    spawn_in_background(APP_LIBRARY_BIN, &["--show"]);
+                } else if self.scroll_accum < -SCROLL_THRESHOLD {
+                    self.scroll_accum = 0.0;
+                    spawn_in_background(APP_LIBRARY_BIN, &["--hide"]);
                 }
             }
             Msg::ConfigUpdated(conf) => {
@@ -131,6 +173,12 @@ impl cosmic::Application for Button {
                 .into(),
         };
 
+        let content: cosmic::Element<'_, Msg> = if self.desktop.is_app_library() {
+            mouse_area(content).on_scroll(Msg::Scroll).into()
+        } else {
+            content
+        };
+
         applet.autosize_window(content).into()
     }
 
@@ -158,6 +206,7 @@ pub fn run() -> iced::Result {
             && let Ok(entry) = DesktopEntry::from_str(&path, &bytes, Some(&locales))
         {
             desktop = Some(Desktop {
+                id: id.clone(),
                 name: entry.name(&locales).map_or_else(
                     || panic!("Desktop file '{filename}' doesn't have `Name`"),
                     |x| x.to_string(),
